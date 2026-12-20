@@ -1,0 +1,24 @@
+{
+  "_comment": "Template only. The Glue job receives runtime arguments from Terraform/Airflow and retrieves database credentials from the environment-specific Secrets Manager secret.",
+  "secret_name": "__SET_IN_JENKINS_ENVIRONMENT_CONFIG__",
+  "_comment_database": "The extract job reads the database secret at runtime; credentials are not stored in this file.",
+  "sql_driver": "com.mysql.cj.jdbc.Driver",
+  "_comment_tables": "This workflow reads transactional tables and their reference lookups.",
+  "sql_dbase": {
+    "database": "__database_name_in_secret__",
+    "db_table": [
+      "COUNTRY",
+      "CITY",
+      "ADDRESS",
+      "STAFF",
+      "POSTPAID_PLAN",
+      "PREPAID_PLAN",
+      "COMPLAINT",
+      "SUBSCRIBER"
+    ]
+  },
+  "_comment_jdbc_jar": "The JDBC driver is an artifact-bucket object supplied to the Glue job.",
+  "sql_jar_path": "s3://__environment_artifact_bucket__/jars/mysql-connector-j-8.2.0.jar",
+  "_comment_output": "Raw extract files are written below this workflow-specific S3 prefix.",
+  "write_path": "s3://__environment_data_bucket__/raw/subscriber_details/"
+}

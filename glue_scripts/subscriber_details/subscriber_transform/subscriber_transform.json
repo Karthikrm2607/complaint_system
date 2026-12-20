@@ -1,0 +1,21 @@
+{
+  "_comment": "Template only. Runtime S3 paths are supplied by Terraform/Airflow. This stage does not access database credentials.",
+  "_comment_inputs": "Historical reference/source extracts and delta subscriber/address rows are joined for the current snapshot.",
+  "read_raw_file": "s3://__environment_data_bucket__/raw/subscriber_details/",
+  "delta_raw_tables_path": "s3://__environment_data_bucket__/delta/",
+  "_comment_output": "The flattened latest-subscriber dataset is written below transformed and later copied to final.",
+  "delta_subscriber_details_file_name": "delta_subscriber_details",
+  "delta_subscriber_details_save_path_staging": "s3://__environment_data_bucket__/transformed/",
+  "file_name": [
+    "country",
+    "city",
+    "address",
+    "staff",
+    "postpaid_plan",
+    "prepaid_plan",
+    "complaint",
+    "subscriber"
+  ],
+  "subscriber_details_save_path_final": "s3://__environment_data_bucket__/final/",
+  "subscriber_details_file_name": "subscriber_details"
+}

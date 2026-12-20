@@ -1,0 +1,9 @@
+{
+  "_comment": "Template only. Runtime S3 paths are supplied by Terraform/Airflow. This stage does not access database credentials.",
+  "_comment_inputs": "Historical raw extracts and separately published delta CSVs are read for reconciliation.",
+  "raw_input_path": "s3://__environment_data_bucket__/raw/complaint_details/",
+  "delta_input_path": "s3://__environment_data_bucket__/delta/",
+  "_comment_output": "The transformed flattened complaint dataset is written under this prefix.",
+  "transformed_output_path": "s3://__environment_data_bucket__/transformed/",
+  "output_name": "complaint_details"
+}
