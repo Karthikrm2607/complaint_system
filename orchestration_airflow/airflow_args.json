@@ -1,0 +1,44 @@
+{
+  "_comment": "Template only. Jenkins deploys this file from the selected environment's Secret File credential. Never put passwords or access keys here.",
+  "PROJECT_NAME": "__SET_IN_JENKINS_ENVIRONMENT_CONFIG__",
+  "ENVIRONMENT": "__SET_IN_JENKINS_ENVIRONMENT_CONFIG__",
+  "AWS_REGION": "__SET_IN_JENKINS_ENVIRONMENT_CONFIG__",
+  "DATA_BUCKET": "__SET_IN_JENKINS_ENVIRONMENT_CONFIG__",
+  "ARTIFACT_BUCKET": "__SET_IN_JENKINS_ENVIRONMENT_CONFIG__",
+  "SECRET_NAME": "__SET_IN_JENKINS_ENVIRONMENT_CONFIG__",
+  "AIRFLOW_AWS_CONN_ID": "__SET_IN_JENKINS_ENVIRONMENT_CONFIG__",
+  "JDBC_JAR_KEY": "__SET_IN_JENKINS_ENVIRONMENT_CONFIG__",
+  "DELTA_PREFIX": "delta",
+  "TRANSFORMED_PREFIX": "transformed",
+  "FINAL_PREFIX": "final",
+  "WORKFLOWS": {
+    "_comment": "Workflow-specific inputs consumed by the corresponding Airflow DAG.",
+    "subscriber_details": {
+      "_comment": "Subscriber profile, location, and plan source tables.",
+      "JOB_SUFFIX": "subscriber",
+      "RAW_PREFIX": "raw/subscriber_details",
+      "OUTPUT_NAME": "subscriber_details",
+      "TABLES": [
+        "COUNTRY",
+        "CITY",
+        "ADDRESS",
+        "STAFF",
+        "POSTPAID_PLAN",
+        "PREPAID_PLAN",
+        "COMPLAINT",
+        "SUBSCRIBER"
+      ]
+    },
+    "complaint_details": {
+      "_comment": "Complaint event plus subscriber and staff lookup tables.",
+      "JOB_SUFFIX": "complaint",
+      "RAW_PREFIX": "raw/complaint_details",
+      "OUTPUT_NAME": "complaint_details",
+      "TABLES": [
+        "COMPLAINT",
+        "SUBSCRIBER",
+        "STAFF"
+      ]
+    }
+  }
+}

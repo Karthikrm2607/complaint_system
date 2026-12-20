@@ -1,0 +1,18 @@
+# Local Glue runtime service definition.
+services:
+  glue-local:
+    # Build from the repository root so the Dockerfile can access project folders.
+    build:
+      context: ../..
+      dockerfile: devops/docker/Dockerfile
+    image: telecom-glue-local:4.0
+    working_dir: /app
+    # Region is required for any AWS-backed local job execution.
+    environment:
+      AWS_REGION: ${AWS_REGION:?Set AWS_REGION for the local Glue container}
+      AWS_DEFAULT_REGION: ${AWS_REGION:?Set AWS_REGION for the local Glue container}
+    # Mount local inputs and scripts read-only to protect workstation files.
+    volumes:
+      - ../../__data:/app/data:ro
+      - ../../glue_scripts:/app/glue_scripts:ro
+      - ../jars:/app/jars:ro

@@ -1,0 +1,196 @@
+pipeline {
+    agent { label 'linux-docker-terraform' }
+
+    // Keep branch deployments serialized and preserve enough timestamped logs for diagnosis.
+    options {
+        timestamps()
+        ansiColor('xterm')
+        disableConcurrentBuilds()
+        buildDiscarder(logRotator(numToKeepStr: '30'))
+    }
+
+    stages {
+        // Fetch exactly the revision supplied by the configured PR-merge webhook.
+        stage('Checkout') {
+            steps {
+                checkout scm
+            }
+        }
+
+        // Only protected environment branches map to deployable environments.
+        stage('Resolve Branch Environment') {
+            steps {
+                script {
+                    def branch = (env.BRANCH_NAME ?: env.GIT_BRANCH ?: '').replaceFirst(/^origin\//, '')
+                    env.DEPLOY_ENV = ['dev', 'qa', 'main'].contains(branch) ? branch : 'none'
+                    currentBuild.displayName = "${env.DEPLOY_ENV == 'none' ? branch : env.DEPLOY_ENV} #${env.BUILD_NUMBER}"
+                    echo "Branch=${branch}; deployment environment=${env.DEPLOY_ENV}"
+                }
+            }
+        }
+
+        // Reject direct commits and non-merge commit strategies before deployment.
+        stage('Verify Merged Pull Request Commit') {
+            when {
+                expression { env.DEPLOY_ENV != 'none' }
+            }
+            steps {
+                script {
+                    // Deployment branches accept merge commits only; direct pushes and squash/rebase merges are blocked.
+                    def commitLine = sh(script: 'git rev-list --parents -n 1 HEAD', returnStdout: true).trim()
+                    def parentCount = commitLine ? commitLine.split(/\s+/).length - 1 : 0
+                    env.IS_PR_MERGE = parentCount >= 2 ? 'true' : 'false'
+                    if (env.IS_PR_MERGE != 'true') {
+                        error("Refusing deployment: ${env.DEPLOY_ENV} must be updated by a merge commit from an approved pull request")
+                    }
+                }
+            }
+        }
+
+        // Install the pinned Python formatters and linters in an isolated workspace environment.
+        stage('Install CI Tools') {
+            steps {
+                sh 'python3 -m venv .ci-venv'
+                sh '.ci-venv/bin/python -m pip install --disable-pip-version-check -r devops/jenkins/jenkins_checks/requirements-ci.txt'
+            }
+        }
+
+        // Enforce Python formatting and static checks on Glue and Airflow source.
+        stage('Python Quality Checks') {
+            steps {
+                sh '.ci-venv/bin/python -m black --check glue_scripts orchestration_airflow'
+                sh '.ci-venv/bin/python -m flake8 --config=devops/jenkins/jenkins_checks/flake8.ini glue_scripts orchestration_airflow'
+                sh '.ci-venv/bin/python -m pylint --errors-only --rcfile=devops/jenkins/jenkins_checks/pylintrc $(find glue_scripts orchestration_airflow -type f -name "*.py" -not -path "*/__pycache__/*")'
+            }
+        }
+
+        // Validate Terraform syntax and provider-independent configuration.
+        stage('Terraform Validation') {
+            steps {
+                sh 'terraform -chdir=devops/terraform fmt -check -recursive'
+                sh 'terraform -chdir=devops/terraform init -backend=false'
+                sh 'terraform -chdir=devops/terraform validate'
+            }
+        }
+
+        // Verify the JDBC artifact and that the Glue local runtime image can be built.
+        stage('Build Glue Local Runtime Image') {
+            steps {
+                sh 'test -s devops/jars/mysql-connector-j-8.2.0.jar'
+                sh 'docker build --file devops/docker/Dockerfile --tag telecom-glue-ci:$(git rev-parse --short=12 HEAD) .'
+            }
+        }
+
+        // Apply environment infrastructure, publish ETL assets, and sync Airflow files.
+        stage('Deploy AWS and Airflow') {
+            when {
+                expression { env.DEPLOY_ENV != 'none' && env.IS_PR_MERGE == 'true' }
+            }
+            steps {
+                script {
+                    try {
+                    def target = env.DEPLOY_ENV
+                    def configCredential = "telecom-${target}-deployment-config"
+                    def awsCredential = "telecom-aws-${target}"
+                    def airflowSshCredential = "telecom-airflow-${target}-ssh"
+
+                    withCredentials([
+                        file(credentialsId: configCredential, variable: 'DEPLOY_CONFIG_FILE'),
+                        [$class: 'AmazonWebServicesCredentialsBinding', credentialsId: awsCredential],
+                        sshUserPrivateKey(credentialsId: airflowSshCredential, keyFileVariable: 'AIRFLOW_SSH_KEY', usernameVariable: 'AIRFLOW_SSH_USER')
+                    ]) {
+                        // Validate the selected environment file before exporting values to Terraform or AWS CLI.
+                        def config = readJSON(file: env.DEPLOY_CONFIG_FILE)
+                        if (config.ENVIRONMENT != target) {
+                            error("Jenkins config environment ${config.ENVIRONMENT} does not match branch environment ${target}")
+                        }
+                        def requiredValues = [
+                            'PROJECT_NAME', 'AWS_REGION', 'DATA_BUCKET', 'ARTIFACT_BUCKET',
+                            'SECRET_NAME', 'TERRAFORM_STATE_BUCKET', 'VPC_ID', 'GLUE_SUBNET_ID',
+                            'AIRFLOW_HOST', 'AIRFLOW_DAGS_PATH', 'AIRFLOW_API_URL', 'AIRFLOW_AWS_CONN_ID',
+                            'JDBC_JAR_KEY', 'DELTA_PREFIX', 'TRANSFORMED_PREFIX', 'FINAL_PREFIX'
+                        ].collectEntries { key -> [(key): config[key]] }
+                        def missingValues = requiredValues.findAll { key, value ->
+                            value == null || value.toString().trim().isEmpty() || value.toString().contains('__')
+                        }.keySet()
+                        def invalidSecurityGroups = !config.GLUE_SECURITY_GROUP_IDS || config.GLUE_SECURITY_GROUP_IDS.any { it.toString().contains('__') }
+                        if (missingValues || invalidSecurityGroups || !config.WORKFLOWS) {
+                            error("Environment config is incomplete; check required values: ${missingValues}")
+                        }
+
+                        env.AWS_REGION = config.AWS_REGION
+                        env.TF_VAR_region = config.AWS_REGION
+                        env.TF_VAR_environment = target
+                        env.TF_VAR_project_name = config.PROJECT_NAME
+                        env.TF_VAR_data_bucket = config.DATA_BUCKET
+                        env.TF_VAR_artifact_bucket = config.ARTIFACT_BUCKET
+                        env.TF_VAR_database_secret_name = config.SECRET_NAME
+                        env.TF_VAR_vpc_id = config.VPC_ID
+                        env.TF_VAR_glue_subnet_id = config.GLUE_SUBNET_ID
+                        env.TF_VAR_glue_security_group_ids = groovy.json.JsonOutput.toJson(config.GLUE_SECURITY_GROUP_IDS)
+                        env.TF_VAR_subscriber_tables = config.WORKFLOWS.subscriber_details.TABLES.join(',')
+                        env.TF_VAR_complaint_tables = config.WORKFLOWS.complaint_details.TABLES.join(',')
+                        env.TF_VAR_jdbc_jar_key = config.JDBC_JAR_KEY
+                        env.TF_VAR_delta_prefix = config.DELTA_PREFIX
+                        env.TF_VAR_transformed_prefix = config.TRANSFORMED_PREFIX
+                        env.TF_VAR_final_prefix = config.FINAL_PREFIX
+                        env.TF_STATE_BUCKET = config.TERRAFORM_STATE_BUCKET
+                        env.TF_STATE_KEY = "${config.PROJECT_NAME}/${target}/terraform.tfstate"
+                        env.AIRFLOW_HOST = config.AIRFLOW_HOST
+                        env.AIRFLOW_DAGS_PATH = config.AIRFLOW_DAGS_PATH
+
+                        sh '''
+                            set -eu
+                            terraform -chdir=devops/terraform init -reconfigure \\
+                              -backend-config="bucket=${TF_STATE_BUCKET}" \\
+                              -backend-config="key=${TF_STATE_KEY}" \\
+                              -backend-config="region=${AWS_REGION}" \\
+                              -backend-config="encrypt=true" \\
+                              -backend-config="use_lockfile=true"
+                            terraform -chdir=devops/terraform plan -out=tfplan
+                            terraform -chdir=devops/terraform apply -auto-approve tfplan
+                        '''
+
+                        sh '''
+                            set -eu
+                            aws s3 cp glue_scripts/subscriber_details/subscriber_extract/subscriber_extract.py "s3://${TF_VAR_artifact_bucket}/glue_scripts/subscriber_details/subscriber_extract/subscriber_extract.py" --region "${AWS_REGION}"
+                            aws s3 cp glue_scripts/subscriber_details/subscriber_transform/subscriber_transform.py "s3://${TF_VAR_artifact_bucket}/glue_scripts/subscriber_details/subscriber_transform/subscriber_transform.py" --region "${AWS_REGION}"
+                            aws s3 cp glue_scripts/subscriber_details/subscriber_load/subscriber_load.py "s3://${TF_VAR_artifact_bucket}/glue_scripts/subscriber_details/subscriber_load/subscriber_load.py" --region "${AWS_REGION}"
+                            aws s3 cp glue_scripts/complaint_details/complaint_extract/complaint_extract.py "s3://${TF_VAR_artifact_bucket}/glue_scripts/complaint_details/complaint_extract/complaint_extract.py" --region "${AWS_REGION}"
+                            aws s3 cp glue_scripts/complaint_details/complaint_transform/complaint_transform.py "s3://${TF_VAR_artifact_bucket}/glue_scripts/complaint_details/complaint_transform/complaint_transform.py" --region "${AWS_REGION}"
+                            aws s3 cp glue_scripts/complaint_details/complaint_load/complaint_load.py "s3://${TF_VAR_artifact_bucket}/glue_scripts/complaint_details/complaint_load/complaint_load.py" --region "${AWS_REGION}"
+                            aws s3 cp devops/jars/mysql-connector-j-8.2.0.jar "s3://${TF_VAR_artifact_bucket}/${TF_VAR_jdbc_jar_key}" --region "${AWS_REGION}"
+                            aws s3 sync __data/delta_data/ "s3://${TF_VAR_data_bucket}/${TF_VAR_delta_prefix}/" --region "${AWS_REGION}"
+                        '''
+
+                        sh '''
+                            set -eu
+                            install -m 600 "$DEPLOY_CONFIG_FILE" orchestration_airflow/airflow_args.json
+                            rsync --archive --checksum \\
+                              -e "ssh -i ${AIRFLOW_SSH_KEY} -o IdentitiesOnly=yes -o BatchMode=yes" \\
+                              orchestration_airflow/airflow_args.json \\
+                              orchestration_airflow/subscriber_details_dag.py \\
+                              orchestration_airflow/complaint_details_dag.py \\
+                              "${AIRFLOW_SSH_USER}@${AIRFLOW_HOST}:${AIRFLOW_DAGS_PATH}/"
+                        '''
+                    }
+                    } catch (err) {
+                        echo "Deployment failed for ${env.DEPLOY_ENV}; inspect this build's stage logs."
+                        throw err
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        // Always leave a concise branch/environment summary without printing credentials.
+        always {
+            echo "Build finished for branch ${env.BRANCH_NAME ?: env.GIT_BRANCH} (target ${env.DEPLOY_ENV ?: 'not resolved'})."
+        }
+        // Preserve failed build status and point operators to timestamped stage output.
+        failure {
+            echo 'Review the timestamped stage logs. Jenkins masks bound credential values; do not print credential variables.'
+        }
+    }
+}
