@@ -1,0 +1,54 @@
+{
+  "_comment": "Example only. Store each environment's copy as a Jenkins Secret File; replace every placeholder and never commit real credentials.",
+  "_comment_environment": "Select the deployment target and region used by Jenkins, Terraform, Glue, and Airflow.",
+  "PROJECT_NAME": "__environment_project_name__",
+  "ENVIRONMENT": "__dev_qa_or_main__",
+  "AWS_REGION": "__environment_region__",
+  "DATA_BUCKET": "__environment_data_bucket__",
+  "ARTIFACT_BUCKET": "__environment_artifact_bucket__",
+  "SECRET_NAME": "__environment_secrets_manager_name__",
+  "AIRFLOW_AWS_CONN_ID": "aws_default",
+  "TERRAFORM_STATE_BUCKET": "__precreated_versioned_state_bucket__",
+  "VPC_ID": "vpc-__environment_id__",
+  "GLUE_SUBNET_ID": "subnet-__private_subnet_id__",
+  "GLUE_SECURITY_GROUP_IDS": [
+    "sg-__glue_security_group_id__"
+  ],
+  "AIRFLOW_HOST": "__environment_airflow_host__",
+  "AIRFLOW_DAGS_PATH": "__airflow_dags_directory__",
+  "AIRFLOW_API_URL": "https://__environment_airflow_api_host__",
+  "JDBC_JAR_KEY": "jars/mysql-connector-j-8.2.0.jar",
+  "DELTA_PREFIX": "delta",
+  "TRANSFORMED_PREFIX": "transformed",
+  "FINAL_PREFIX": "final",
+  "WORKFLOWS": {
+    "_comment": "Each workflow defines the exact Glue job suffix, raw prefix, output name, and source tables.",
+    "subscriber_details": {
+      "_comment": "Subscriber profile and plan/location extract scope.",
+      "JOB_SUFFIX": "subscriber",
+      "RAW_PREFIX": "raw/subscriber_details",
+      "OUTPUT_NAME": "subscriber_details",
+      "TABLES": [
+        "COUNTRY",
+        "CITY",
+        "ADDRESS",
+        "STAFF",
+        "POSTPAID_PLAN",
+        "PREPAID_PLAN",
+        "COMPLAINT",
+        "SUBSCRIBER"
+      ]
+    },
+    "complaint_details": {
+      "_comment": "Complaint event and subscriber/staff lookup extract scope.",
+      "JOB_SUFFIX": "complaint",
+      "RAW_PREFIX": "raw/complaint_details",
+      "OUTPUT_NAME": "complaint_details",
+      "TABLES": [
+        "COMPLAINT",
+        "SUBSCRIBER",
+        "STAFF"
+      ]
+    }
+  }
+}

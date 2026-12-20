@@ -1,0 +1,8 @@
+{
+  "_comment": "Template only. Runtime S3 paths are supplied by Terraform/Airflow. This stage does not access database credentials.",
+  "_comment_inputs": "The load job copies the validated transformed dataset from this prefix.",
+  "transformed_input_path": "s3://__environment_data_bucket__/transformed/",
+  "final_output_path": "s3://__environment_data_bucket__/final/",
+  "_comment_output": "Final published complaint objects are copied below the final root with the workflow output name.",
+  "output_name": "complaint_details"
+}
